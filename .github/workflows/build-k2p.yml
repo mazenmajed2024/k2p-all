@@ -55,55 +55,21 @@ jobs:
       - name: Patch Core RC and ProtonVPN Parser
         working-directory: padavan/trunk
         run: |
-          python3 - <<'PYEOF1'
+          python3 - <<'PY1'
           import glob
-          ovpn_rc = [fn for fn in glob.glob("user/rc/*.c") if "start_openvpn_client" in open(fn, errors="ignore").read()][0]
-          with open(ovpn_rc, "r") as f:
-              c = f.read()
+          rc = [fn for fn in glob.glob("user/rc/*.c") if "start_openvpn_client" in open(fn, errors="ignore").read()][0]
+          c = open(rc).read()
           t = "int start_openvpn_client(void)\n{"
-          p = (
-              "int start_openvpn_client(void)\n{\n"
-              "    if (f_exists(\"/etc/storage/openvpn/client/active.ovpn\")) {\n"
-              "        FILE *fo, *fi; char ln[512], cph[128] = {0}; int has_dc = 0;\n"
-              "        doSystem(\"rm -rf %s/*\", OVPN_DIR);\n"
-              "        mkdir_if_none(OVPN_DIR, 0755);\n"
-              "        doSystem(\"tr -d '\\\\r' < /etc/storage/openvpn/client/active.ovpn > %s\", OVPN_CLIENT_CONF);\n"
-              "        doSystem(\"sed -i '/^up /d; /^down /d; /^script-security/d; /^block-outside-dns/d' %s\", OVPN_CLIENT_CONF);\n"
-              "        if (f_exists(\"/etc/storage/openvpn/client/auth.txt\")) {\n"
-              "            doSystem(\"cp -f /etc/storage/openvpn/client/auth.txt %s/auth.txt && chmod 600 %s/auth.txt\", OVPN_DIR, OVPN_DIR);\n"
-              "            doSystem(\"sed -i \\\"s|^auth-user-pass.*|auth-user-pass %s/auth.txt|\\\" %s\", OVPN_DIR, OVPN_CLIENT_CONF);\n"
-              "        }\n"
-              "        fi = fopen(OVPN_CLIENT_CONF, \"r\");\n"
-              "        if (fi) {\n"
-              "            while (fgets(ln, sizeof(ln), fi)) {\n"
-              "                if (strncmp(ln, \"cipher \", 7) == 0) sscanf(ln + 7, \"%127s\", cph);\n"
-              "                if (strncmp(ln, \"data-ciphers \", 13) == 0) has_dc = 1;\n"
-              "            }\n"
-              "            fclose(fi);\n"
-              "        }\n"
-              "        fo = fopen(OVPN_CLIENT_CONF, \"a\");\n"
-              "        if (fo) {\n"
-              "            if (!has_dc) {\n"
-              "                if (strlen(cph) > 0) fprintf(fo, \"\\ndata-ciphers %s:AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC:AES-128-CBC\\ndata-ciphers-fallback %s\\n\", cph, cph);\n"
-              "                else fprintf(fo, \"\\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC:AES-128-CBC\\ndata-ciphers-fallback AES-256-CBC\\n\");\n"
-              "            }\n"
-              "            fprintf(fo, \"\\nscript-security 2\\nup /etc/storage/openvpn/client/route_up.sh\\ndown /etc/storage/openvpn/client/route_down.sh\\n\");\n"
-              "            fclose(fo);\n"
-              "        }\n"
-              "        chmod(OVPN_CLIENT_CONF, 0600);\n"
-              "        return eval(\"/usr/sbin/openvpn\", \"--daemon\", \"openvpn-cli\", \"--cd\", OVPN_DIR, \"--config\", OVPN_CLIENT_CONF);\n"
-              "    }"
-          )
+          p = 'int start_openvpn_client(void)\n{\n    if (f_exists("/etc/storage/openvpn/client/active.ovpn")) {\n        FILE *fo, *fi; char ln[512], cph[128] = {0}; int has_dc = 0;\n        doSystem("rm -rf %s/*", OVPN_DIR);\n        mkdir_if_none(OVPN_DIR, 0755);\n        doSystem("tr -d \'\\\\r\' < /etc/storage/openvpn/client/active.ovpn > %s", OVPN_CLIENT_CONF);\n        doSystem("sed -i \'/^up /d; /^down /d; /^script-security/d; /^block-outside-dns/d\' %s", OVPN_CLIENT_CONF);\n        if (f_exists("/etc/storage/openvpn/client/auth.txt")) {\n            doSystem("cp -f /etc/storage/openvpn/client/auth.txt %s/auth.txt && chmod 600 %s/auth.txt", OVPN_DIR, OVPN_DIR);\n            doSystem("sed -i \\"s|^auth-user-pass.*|auth-user-pass %s/auth.txt|\\\" %s", OVPN_DIR, OVPN_CLIENT_CONF);\n        }\n        fi = fopen(OVPN_CLIENT_CONF, "r");\n        if (fi) {\n            while (fgets(ln, sizeof(ln), fi)) {\n                if (strncmp(ln, "cipher ", 7) == 0) sscanf(ln + 7, "%127s", cph);\n                if (strncmp(ln, "data-ciphers ", 13) == 0) has_dc = 1;\n            }\n            fclose(fi);\n        }\n        fo = fopen(OVPN_CLIENT_CONF, "a");\n        if (fo) {\n            if (!has_dc) {\n                if (strlen(cph) > 0) fprintf(fo, "\\ndata-ciphers %s:AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC:AES-128-CBC\\ndata-ciphers-fallback %s\\n", cph, cph);\n                else fprintf(fo, "\\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC:AES-128-CBC\\ndata-ciphers-fallback AES-256-CBC\\n");\n            }\n            fprintf(fo, "\\nscript-security 2\\nup /etc/storage/openvpn/client/route_up.sh\\ndown /etc/storage/openvpn/client/route_down.sh\\n");\n            fclose(fo);\n        }\n        chmod(OVPN_CLIENT_CONF, 0600);\n        return eval("/usr/sbin/openvpn", "--daemon", "openvpn-cli", "--cd", OVPN_DIR, "--config", OVPN_CLIENT_CONF);\n    }'
           if t in c and "active.ovpn" not in c:
-              with open(ovpn_rc, "w") as f:
-                  f.write(c.replace(t, p, 1))
-          print("CORE_RC_OK")
-          PYEOF1
+              open(rc, "w").write(c.replace(t, p, 1))
+          print("RC_OK")
+          PY1
 
       - name: Patch WebUI and Device Control
         working-directory: padavan/trunk
         run: |
-          cat <<'EOF_C' > /tmp/ovpn_c.txt
+          cat <<'EOF_C' > /tmp/c_patch.txt
           static void init_ovpn_scripts(void) {
               doSystem("mkdir -p /etc/storage/openvpn/profiles /etc/storage/openvpn/client");
               if (!f_exists("/etc/storage/openvpn/client/route_up.sh")) {
@@ -143,3 +109,13 @@ jobs:
           static void udec(char *d, const char *s) {
               char a, b;
               while (*s) {
+                  if (*s == '%' && s[1] && s[2] && isxdigit((unsigned char)s[1]) && isxdigit((unsigned char)s[2])) {
+                      a = s[1]; b = s[2];
+                      a = (a >= 'a') ? a - 'a' + 10 : ((a >= 'A') ? a - 'A' + 10 : a - '0');
+                      b = (b >= 'a') ? b - 'a' + 10 : ((b >= 'A') ? b - 'A' + 10 : b - '0');
+                      *d++ = (char)(16 * a + b); s += 3;
+                  } else if (*s == '+') { *d++ = ' '; s++; } else { *d++ = *s++; }
+              }
+              *d = 0;
+          }
+          static void do_ovpn_action_cgi(char *url, FILE *stream) {

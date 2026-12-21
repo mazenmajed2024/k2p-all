@@ -34,69 +34,20 @@ jobs:
           SRC_VER = $OVPN_VER
           SRC_NAME = openvpn-\$(SRC_VER)
           SRC_URL = https://github.com
-
           CFLAGS += -ffunction-sections -fdata-sections
           LDFLAGS += -Wl,--gc-sections
-
           all: download_test extract_test config_test
           	\$(MAKE) -j\$(HOST_NCPU) -C \$(SRC_NAME)
-
           download_test:
-          	( if [ ! -f \$(SRC_NAME).tar.gz ]; then \\
-          		wget -t5 --timeout=20 --no-check-certificate -O \$(SRC_NAME).tar.gz \$(SRC_URL); \\
-          	fi )
-
+          	( if [ ! -f \$(SRC_NAME).tar.gz ]; then wget -t5 --timeout=20 --no-check-certificate -O \$(SRC_NAME).tar.gz \$(SRC_URL); fi )
           extract_test:
-          	( if [ ! -d \$(SRC_NAME) ]; then \\
-          		tar zxf \$(SRC_NAME).tar.gz; \\
-          	fi )
-
+          	( if [ ! -d \$(SRC_NAME) ]; then tar zxf \$(SRC_NAME).tar.gz; fi )
           config_test:
-          	( if [ -f ./config_done ]; then \\
-          		echo "the same configuration"; \\
-          	else \\
-          		make configure && touch config_done; \\
-          	fi )
-
+          	( if [ -f ./config_done ]; then echo "the same configuration"; else make configure && touch config_done; fi )
           configure:
-          	( cd \$(SRC_NAME) ; \\
-          	./configure \\
-          		--prefix=/usr \\
-          		--host=\$(HOST_TARGET) \\
-          		--build=\$(HOST_BUILD) \\
-          		--disable-debug \\
-          		--disable-plugins \\
-          		--disable-management \\
-          		--disable-pkcs11 \\
-          		--disable-systemd \\
-          		--disable-selinux \\
-          		--disable-unit-tests \\
-          		--disable-dco \\
-          		--disable-libcap-ng \\
-          		--enable-small \\
-          		--enable-crypto \\
-          		--enable-ssl \\
-          		--enable-lzo \\
-          		--enable-lz4 \\
-          		--with-crypto-library=openssl \\
-          		OPENSSL_CFLAGS="-I\$(STAGEDIR)/include" \\
-          		OPENSSL_LIBS="-L\$(STAGEDIR)/lib -lssl -lcrypto" \\
-          		LZO_CFLAGS="-I\$(STAGEDIR)/include" \\
-          		LZO_LIBS="-L\$(STAGEDIR)/lib -llzo2" \\
-          		LZ4_CFLAGS="-I\$(STAGEDIR)/include" \\
-          		LZ4_LIBS="-L\$(STAGEDIR)/lib -llz4" \\
-          		IFCONFIG=/sbin/ifconfig \\
-          		ROUTE=/sbin/route \\
-          		NETSTAT=/bin/netstat \\
-          		IPROUTE=/sbin/ip \\
-          	)
-
+          	( cd \$(SRC_NAME) ; ./configure --prefix=/usr --host=\$(HOST_TARGET) --build=\$(HOST_BUILD) --disable-debug --disable-plugins --disable-management --disable-pkcs11 --disable-systemd --disable-selinux --disable-unit-tests --disable-dco --disable-libcap-ng --enable-small --enable-crypto --enable-ssl --enable-lzo --enable-lz4 --with-crypto-library=openssl OPENSSL_CFLAGS="-I\$(STAGEDIR)/include" OPENSSL_LIBS="-L\$(STAGEDIR)/lib -lssl -lcrypto" LZO_CFLAGS="-I\$(STAGEDIR)/include" LZO_LIBS="-L\$(STAGEDIR)/lib -llzo2" LZ4_CFLAGS="-I\$(STAGEDIR)/include" LZ4_LIBS="-L\$(STAGEDIR)/lib -llz4" IFCONFIG=/sbin/ifconfig ROUTE=/sbin/route NETSTAT=/bin/netstat IPROUTE=/sbin/ip )
           clean:
-          	if [ -f \$(SRC_NAME)/Makefile ] ; then \\
-          		\$(MAKE) -C \$(SRC_NAME) distclean ; \\
-          	fi ; \\
-          	rm -f config_done
-
+          	if [ -f \$(SRC_NAME)/Makefile ] ; then \$(MAKE) -C \$(SRC_NAME) distclean ; fi ; rm -f config_done
           romfs:
           	\$(ROMFSINST) -p +x \$(SRC_NAME)/src/openvpn/openvpn /usr/sbin/openvpn
           EOF
@@ -104,7 +55,7 @@ jobs:
       - name: Patch Core RC and ProtonVPN Parser
         working-directory: padavan/trunk
         run: |
-          python3 - << 'PYEOF1'
+          python3 - <<'PYEOF1'
           import glob
           ovpn_rc = [fn for fn in glob.glob("user/rc/*.c") if "start_openvpn_client" in open(fn, errors="ignore").read()][0]
           with open(ovpn_rc, "r") as f:
@@ -152,30 +103,20 @@ jobs:
       - name: Patch WebUI and Device Control
         working-directory: padavan/trunk
         run: |
-          python3 - << 'PYEOF2'
-          c_handlers = """
+          cat <<'EOF_C' > /tmp/ovpn_c.txt
           static void init_ovpn_scripts(void) {
               doSystem("mkdir -p /etc/storage/openvpn/profiles /etc/storage/openvpn/client");
               if (!f_exists("/etc/storage/openvpn/client/route_up.sh")) {
                   FILE *f = fopen("/etc/storage/openvpn/client/route_up.sh", "w");
-                  if (f) {
-                      fprintf(f, "#!/bin/sh\\nip route flush table 100 2>/dev/null\\nip route add default dev $dev table 100\\nip route del default dev $dev 2>/dev/null\\nip route del 0.0.0.0/1 2>/dev/null\\nip route del 128.0.0.0/1 2>/dev/null\\niptables -t nat -D POSTROUTING -o $dev -j MASQUERADE 2>/dev/null\\niptables -t nat -A POSTROUTING -o $dev -j MASQUERADE\\n/etc/storage/openvpn/client/apply_devices.sh\\n");
-                      fclose(f); chmod("/etc/storage/openvpn/client/route_up.sh", 0755);
-                  }
+                  if (f) { fprintf(f, "#!/bin/sh\nip route flush table 100 2>/dev/null\nip route add default dev $dev table 100\nip route del default dev $dev 2>/dev/null\nip route del 0.0.0.0/1 2>/dev/null\nip route del 128.0.0.0/1 2>/dev/null\niptables -t nat -D POSTROUTING -o $dev -j MASQUERADE 2>/dev/null\niptables -t nat -A POSTROUTING -o $dev -j MASQUERADE\n/etc/storage/openvpn/client/apply_devices.sh\n"); fclose(f); chmod("/etc/storage/openvpn/client/route_up.sh", 0755); }
               }
               if (!f_exists("/etc/storage/openvpn/client/route_down.sh")) {
                   FILE *f = fopen("/etc/storage/openvpn/client/route_down.sh", "w");
-                  if (f) {
-                      fprintf(f, "#!/bin/sh\\nip route flush table 100 2>/dev/null\\nwhile ip rule show | grep -q 'lookup 100'; do ip rule del lookup 100; done\\niptables -t nat -D POSTROUTING -o $dev -j MASQUERADE 2>/dev/null\\n");
-                      fclose(f); chmod("/etc/storage/openvpn/client/route_down.sh", 0755);
-                  }
+                  if (f) { fprintf(f, "#!/bin/sh\nip route flush table 100 2>/dev/null\nwhile ip rule show | grep -q 'lookup 100'; do ip rule del lookup 100; done\niptables -t nat -D POSTROUTING -o $dev -j MASQUERADE 2>/dev/null\n"); fclose(f); chmod("/etc/storage/openvpn/client/route_down.sh", 0755); }
               }
               if (!f_exists("/etc/storage/openvpn/client/apply_devices.sh")) {
                   FILE *f = fopen("/etc/storage/openvpn/client/apply_devices.sh", "w");
-                  if (f) {
-                      fprintf(f, "#!/bin/sh\\nwhile ip rule show | grep -q 'lookup 100'; do ip rule del lookup 100; done\\n[ ! -f /etc/storage/openvpn/client/allowed_macs ] && exit 0\\nwhile read mac; do\\n  [ -z \\"$mac\\" ] && continue\\n  ip=$(awk -v m=\\"$mac\\" 'tolower($4)==tolower(m){print $1}' /proc/net/arp | head -n1)\\n  [ -z \\"$ip\\" ] && ip=$(awk -v m=\\"$mac\\" 'tolower($2)==tolower(m){print $3}' /tmp/dnsmasq.leases | head -n1)\\n  [ -n \\"$ip\\" ] && ip rule add from $ip table 100 prio 100\\ndone < /etc/storage/openvpn/client/allowed_macs\\nip route flush cache\\n");
-                      fclose(f); chmod("/etc/storage/openvpn/client/apply_devices.sh", 0755);
-                  }
+                  if (f) { fprintf(f, "#!/bin/sh\nwhile ip rule show | grep -q 'lookup 100'; do ip rule del lookup 100; done\n[ ! -f /etc/storage/openvpn/client/allowed_macs ] && exit 0\nwhile read mac; do\n  [ -z \"$mac\" ] && continue\n  ip=$(awk -v m=\"$mac\" 'tolower($4)==tolower(m){print $1}' /proc/net/arp | head -n1)\n  [ -z \"$ip\" ] && ip=$(awk -v m=\"$mac\" 'tolower($2)==tolower(m){print $3}' /tmp/dnsmasq.leases | head -n1)\n  [ -n \"$ip\" ] && ip rule add from $ip table 100 prio 100\ndone < /etc/storage/openvpn/client/allowed_macs\nip route flush cache\n"); fclose(f); chmod("/etc/storage/openvpn/client/apply_devices.sh", 0755); }
               }
           }
           static void do_ovpn_upload_post(char *url, FILE *stream, int len, char *boundary) {
@@ -183,12 +124,22 @@ jobs:
               init_ovpn_scripts();
               while (len > 0 && fgets(buf, sizeof(buf), stream)) {
                   len -= (int)strlen(buf);
-                  if ((p = strstr(buf, "filename=\\""))) {
-                      p += 10;
-                      if ((q = strchr(p, '"'))) { *q = 0; strncpy(fn, p, sizeof(fn)-1); fn[sizeof(fn)-1]=0; for (char *c=fn; *c; c++) if (*c==' '||*c=='/'||*c=='\\\\') *c='_'; }
-                  }
-                  if (strcmp(buf, "\\r\\n") == 0 || strcmp(buf, "\\n") == 0) break;
+                  if ((p = strstr(buf, "filename=\""))) { p += 10; if ((q = strchr(p, '"'))) { *q = 0; strncpy(fn, p, sizeof(fn)-1); fn[sizeof(fn)-1]=0; for (char *c=fn; *c; c++) if (*c==' '||*c=='/'||*c=='\\') *c='_'; } }
+                  if (strcmp(buf, "\r\n") == 0 || strcmp(buf, "\n") == 0) break;
               }
               snprintf(fpth, sizeof(fpth), "/etc/storage/openvpn/profiles/%s", fn);
               fp = fopen(fpth, "w");
               if (fp) {
+                  while (len > 0 && (n = fread(buf, 1, (len < (int)sizeof(buf)) ? len : (int)sizeof(buf), stream)) > 0) { fwrite(buf, 1, n, fp); len -= n; }
+                  fclose(fp);
+                  doSystem("sed -i '/^--/d; /^Content-Disposition/d; /^Content-Type/d' \"%s\"", fpth);
+                  doSystem("killall -q openvpn; rm -rf /etc/openvpn/client/* /tmp/ovpn_pub_ip");
+                  doSystem("cp -f \"%s\" /etc/storage/openvpn/client/active.ovpn", fpth);
+                  doSystem("echo \"%s\" > /etc/storage/openvpn/client/active_name", fn);
+                  doSystem("chmod 600 /etc/storage/openvpn/client/active.ovpn");
+                  doSystem("mtd_storage.sh save && nvram set vpnc_enable=1 && nvram set vpnc_type=2 && nvram commit && restart_vpncli &");
+              }
+          }
+          static void udec(char *d, const char *s) {
+              char a, b;
+              while (*s) {

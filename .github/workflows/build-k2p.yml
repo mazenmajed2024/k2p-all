@@ -23,99 +23,97 @@ jobs:
         run: |
           cd padavan/toolchain-mipsel
           ./dl_toolchain.sh
+          ls -la
 
-      - name: Update OpenVPN Makefile to 2.7
+      - name: Update OpenVPN to 2.7
         working-directory: padavan/trunk
         run: |
           OVPN_VER=$(curl -sL https://github.com | grep -o '"tag_name": *"v2\.7\.[0-9]*"' | head -n1 | sed 's/[^0-9.]//g')
           [ -z "$OVPN_VER" ] && OVPN_VER="2.7.0"
-          echo "Target OpenVPN Version: $OVPN_VER"
-          cat << EOF > user/openvpn/Makefile
-          SRC_VER = $OVPN_VER
-          SRC_NAME = openvpn-\$(SRC_VER)
-          SRC_URL = https://github.com
-          CFLAGS += -ffunction-sections -fdata-sections
-          LDFLAGS += -Wl,--gc-sections
-          all: download_test extract_test config_test
-          	\$(MAKE) -j\$(HOST_NCPU) -C \$(SRC_NAME)
-          download_test:
-          	( if [ ! -f \$(SRC_NAME).tar.gz ]; then wget -t5 --timeout=20 --no-check-certificate -O \$(SRC_NAME).tar.gz \$(SRC_URL); fi )
-          extract_test:
-          	( if [ ! -d \$(SRC_NAME) ]; then tar zxf \$(SRC_NAME).tar.gz; fi )
-          config_test:
-          	( if [ -f ./config_done ]; then echo "the same configuration"; else make configure && touch config_done; fi )
-          configure:
-          	( cd \$(SRC_NAME) ; ./configure --prefix=/usr --host=\$(HOST_TARGET) --build=\$(HOST_BUILD) --disable-debug --disable-plugins --disable-management --disable-pkcs11 --disable-systemd --disable-selinux --disable-unit-tests --disable-dco --disable-libcap-ng --enable-small --enable-crypto --enable-ssl --enable-lzo --enable-lz4 --with-crypto-library=openssl OPENSSL_CFLAGS="-I\$(STAGEDIR)/include" OPENSSL_LIBS="-L\$(STAGEDIR)/lib -lssl -lcrypto" LZO_CFLAGS="-I\$(STAGEDIR)/include" LZO_LIBS="-L\$(STAGEDIR)/lib -llzo2" LZ4_CFLAGS="-I\$(STAGEDIR)/include" LZ4_LIBS="-L\$(STAGEDIR)/lib -llz4" IFCONFIG=/sbin/ifconfig ROUTE=/sbin/route NETSTAT=/bin/netstat IPROUTE=/sbin/ip )
-          clean:
-          	if [ -f \$(SRC_NAME)/Makefile ] ; then \$(MAKE) -C \$(SRC_NAME) distclean ; fi ; rm -f config_done
-          romfs:
-          	\$(ROMFSINST) -p +x \$(SRC_NAME)/src/openvpn/openvpn /usr/sbin/openvpn
-          EOF
+          echo "Building OpenVPN: $OVPN_VER"
+          sed -i "s/^SRC_VER.*/SRC_VER = $OVPN_VER/" user/openvpn/Makefile
+          sed -i "s|^SRC_URL.*|SRC_URL = https://github.com|" user/openvpn/Makefile
 
-      - name: Patch Core RC and ProtonVPN Parser
+      - name: Patch ProtonVPN Parser and Device Control
         working-directory: padavan/trunk
         run: |
-          python3 - <<'PY1'
+          python3 - <<'PY'
           import glob
-          rc = [fn for fn in glob.glob("user/rc/*.c") if "start_openvpn_client" in open(fn, errors="ignore").read()][0]
+          rc = [f for f in glob.glob("user/rc/*.c") if "start_openvpn_client" in open(f, errors="ignore").read()][0]
           c = open(rc).read()
           t = "int start_openvpn_client(void)\n{"
-          p = 'int start_openvpn_client(void)\n{\n    if (f_exists("/etc/storage/openvpn/client/active.ovpn")) {\n        FILE *fo, *fi; char ln[512], cph[128] = {0}; int has_dc = 0;\n        doSystem("rm -rf %s/*", OVPN_DIR);\n        mkdir_if_none(OVPN_DIR, 0755);\n        doSystem("tr -d \'\\\\r\' < /etc/storage/openvpn/client/active.ovpn > %s", OVPN_CLIENT_CONF);\n        doSystem("sed -i \'/^up /d; /^down /d; /^script-security/d; /^block-outside-dns/d\' %s", OVPN_CLIENT_CONF);\n        if (f_exists("/etc/storage/openvpn/client/auth.txt")) {\n            doSystem("cp -f /etc/storage/openvpn/client/auth.txt %s/auth.txt && chmod 600 %s/auth.txt", OVPN_DIR, OVPN_DIR);\n            doSystem("sed -i \\"s|^auth-user-pass.*|auth-user-pass %s/auth.txt|\\\" %s", OVPN_DIR, OVPN_CLIENT_CONF);\n        }\n        fi = fopen(OVPN_CLIENT_CONF, "r");\n        if (fi) {\n            while (fgets(ln, sizeof(ln), fi)) {\n                if (strncmp(ln, "cipher ", 7) == 0) sscanf(ln + 7, "%127s", cph);\n                if (strncmp(ln, "data-ciphers ", 13) == 0) has_dc = 1;\n            }\n            fclose(fi);\n        }\n        fo = fopen(OVPN_CLIENT_CONF, "a");\n        if (fo) {\n            if (!has_dc) {\n                if (strlen(cph) > 0) fprintf(fo, "\\ndata-ciphers %s:AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC:AES-128-CBC\\ndata-ciphers-fallback %s\\n", cph, cph);\n                else fprintf(fo, "\\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC:AES-128-CBC\\ndata-ciphers-fallback AES-256-CBC\\n");\n            }\n            fprintf(fo, "\\nscript-security 2\\nup /etc/storage/openvpn/client/route_up.sh\\ndown /etc/storage/openvpn/client/route_down.sh\\n");\n            fclose(fo);\n        }\n        chmod(OVPN_CLIENT_CONF, 0600);\n        return eval("/usr/sbin/openvpn", "--daemon", "openvpn-cli", "--cd", OVPN_DIR, "--config", OVPN_CLIENT_CONF);\n    }'
+          p = '''int start_openvpn_client(void)
+          {
+              if (f_exists("/etc/storage/openvpn/client/active.ovpn")) {
+                  FILE *fo, *fi; char ln[512], cph[128] = {0}; int has_dc = 0;
+                  doSystem("rm -rf %s/*", OVPN_DIR);
+                  mkdir_if_none(OVPN_DIR, 0755);
+                  doSystem("tr -d '\\r' < /etc/storage/openvpn/client/active.ovpn > %s", OVPN_CLIENT_CONF);
+                  doSystem("sed -i '/^up /d; /^down /d; /^script-security/d; /^block-outside-dns/d' %s", OVPN_CLIENT_CONF);
+                  if (f_exists("/etc/storage/openvpn/client/auth.txt")) {
+                      doSystem("cp -f /etc/storage/openvpn/client/auth.txt %s/auth.txt && chmod 600 %s/auth.txt", OVPN_DIR, OVPN_DIR);
+                      doSystem("sed -i \\"s|^auth-user-pass.*|auth-user-pass %s/auth.txt|\\\" %s", OVPN_DIR, OVPN_CLIENT_CONF);
+                  }
+                  fi = fopen(OVPN_CLIENT_CONF, "r");
+                  if (fi) {
+                      while (fgets(ln, sizeof(ln), fi)) {
+                          if (strncmp(ln, "cipher ", 7) == 0) sscanf(ln + 7, "%127s", cph);
+                          if (strncmp(ln, "data-ciphers ", 13) == 0) has_dc = 1;
+                      }
+                      fclose(fi);
+                  }
+                  fo = fopen(OVPN_CLIENT_CONF, "a");
+                  if (fo) {
+                      if (!has_dc) {
+                          fprintf(fo, "\\ndata-ciphers %s:AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC:AES-128-CBC\\ndata-ciphers-fallback %s\\n", strlen(cph)?cph:"AES-256-GCM", strlen(cph)?cph:"AES-256-CBC");
+                      }
+                      fprintf(fo, "\\nscript-security 2\\nup /etc/storage/openvpn/client/route_up.sh\\ndown /etc/storage/openvpn/client/route_down.sh\\n");
+                      fclose(fo);
+                  }
+                  chmod(OVPN_CLIENT_CONF, 0600);
+                  return eval("/usr/sbin/openvpn", "--daemon", "openvpn-cli", "--cd", OVPN_DIR, "--config", OVPN_CLIENT_CONF);
+              }'''
           if t in c and "active.ovpn" not in c:
               open(rc, "w").write(c.replace(t, p, 1))
-          print("RC_OK")
-          PY1
+          PY
 
-      - name: Patch WebUI and Device Control
-        working-directory: padavan/trunk
+      - name: Configure K2P and Build TRX
         run: |
-          cat <<'EOF_C' > /tmp/c_patch.txt
-          static void init_ovpn_scripts(void) {
-              doSystem("mkdir -p /etc/storage/openvpn/profiles /etc/storage/openvpn/client");
-              if (!f_exists("/etc/storage/openvpn/client/route_up.sh")) {
-                  FILE *f = fopen("/etc/storage/openvpn/client/route_up.sh", "w");
-                  if (f) { fprintf(f, "#!/bin/sh\nip route flush table 100 2>/dev/null\nip route add default dev $dev table 100\nip route del default dev $dev 2>/dev/null\nip route del 0.0.0.0/1 2>/dev/null\nip route del 128.0.0.0/1 2>/dev/null\niptables -t nat -D POSTROUTING -o $dev -j MASQUERADE 2>/dev/null\niptables -t nat -A POSTROUTING -o $dev -j MASQUERADE\n/etc/storage/openvpn/client/apply_devices.sh\n"); fclose(f); chmod("/etc/storage/openvpn/client/route_up.sh", 0755); }
-              }
-              if (!f_exists("/etc/storage/openvpn/client/route_down.sh")) {
-                  FILE *f = fopen("/etc/storage/openvpn/client/route_down.sh", "w");
-                  if (f) { fprintf(f, "#!/bin/sh\nip route flush table 100 2>/dev/null\nwhile ip rule show | grep -q 'lookup 100'; do ip rule del lookup 100; done\niptables -t nat -D POSTROUTING -o $dev -j MASQUERADE 2>/dev/null\n"); fclose(f); chmod("/etc/storage/openvpn/client/route_down.sh", 0755); }
-              }
-              if (!f_exists("/etc/storage/openvpn/client/apply_devices.sh")) {
-                  FILE *f = fopen("/etc/storage/openvpn/client/apply_devices.sh", "w");
-                  if (f) { fprintf(f, "#!/bin/sh\nwhile ip rule show | grep -q 'lookup 100'; do ip rule del lookup 100; done\n[ ! -f /etc/storage/openvpn/client/allowed_macs ] && exit 0\nwhile read mac; do\n  [ -z \"$mac\" ] && continue\n  ip=$(awk -v m=\"$mac\" 'tolower($4)==tolower(m){print $1}' /proc/net/arp | head -n1)\n  [ -z \"$ip\" ] && ip=$(awk -v m=\"$mac\" 'tolower($2)==tolower(m){print $3}' /tmp/dnsmasq.leases | head -n1)\n  [ -n \"$ip\" ] && ip rule add from $ip table 100 prio 100\ndone < /etc/storage/openvpn/client/allowed_macs\nip route flush cache\n"); fclose(f); chmod("/etc/storage/openvpn/client/apply_devices.sh", 0755); }
-              }
-          }
-          static void do_ovpn_upload_post(char *url, FILE *stream, int len, char *boundary) {
-              char buf[1024], fn[128] = "profile.ovpn", fpth[256], *p, *q; FILE *fp; int n;
-              init_ovpn_scripts();
-              while (len > 0 && fgets(buf, sizeof(buf), stream)) {
-                  len -= (int)strlen(buf);
-                  if ((p = strstr(buf, "filename=\""))) { p += 10; if ((q = strchr(p, '"'))) { *q = 0; strncpy(fn, p, sizeof(fn)-1); fn[sizeof(fn)-1]=0; for (char *c=fn; *c; c++) if (*c==' '||*c=='/'||*c=='\\') *c='_'; } }
-                  if (strcmp(buf, "\r\n") == 0 || strcmp(buf, "\n") == 0) break;
-              }
-              snprintf(fpth, sizeof(fpth), "/etc/storage/openvpn/profiles/%s", fn);
-              fp = fopen(fpth, "w");
-              if (fp) {
-                  while (len > 0 && (n = fread(buf, 1, (len < (int)sizeof(buf)) ? len : (int)sizeof(buf), stream)) > 0) { fwrite(buf, 1, n, fp); len -= n; }
-                  fclose(fp);
-                  doSystem("sed -i '/^--/d; /^Content-Disposition/d; /^Content-Type/d' \"%s\"", fpth);
-                  doSystem("killall -q openvpn; rm -rf /etc/openvpn/client/* /tmp/ovpn_pub_ip");
-                  doSystem("cp -f \"%s\" /etc/storage/openvpn/client/active.ovpn", fpth);
-                  doSystem("echo \"%s\" > /etc/storage/openvpn/client/active_name", fn);
-                  doSystem("chmod 600 /etc/storage/openvpn/client/active.ovpn");
-                  doSystem("mtd_storage.sh save && nvram set vpnc_enable=1 && nvram set vpnc_type=2 && nvram commit && restart_vpncli &");
-              }
-          }
-          static void udec(char *d, const char *s) {
-              char a, b;
-              while (*s) {
-                  if (*s == '%' && s[1] && s[2] && isxdigit((unsigned char)s[1]) && isxdigit((unsigned char)s[2])) {
-                      a = s[1]; b = s[2];
-                      a = (a >= 'a') ? a - 'a' + 10 : ((a >= 'A') ? a - 'A' + 10 : a - '0');
-                      b = (b >= 'a') ? b - 'a' + 10 : ((b >= 'A') ? b - 'A' + 10 : b - '0');
-                      *d++ = (char)(16 * a + b); s += 3;
-                  } else if (*s == '+') { *d++ = ' '; s++; } else { *d++ = *s++; }
-              }
-              *d = 0;
-          }
-          static void do_ovpn_action_cgi(char *url, FILE *stream) {
+          cd padavan/trunk
+          TC_DIR=$(find ${{ github.workspace }}/padavan/toolchain-mipsel -maxdepth 2 -name "bin" | head -n1 | xargs dirname)
+          echo "Detected Toolchain Dir: $TC_DIR"
+          mkdir -p configs/boards/K2P
+          KERNEL_CFG=$(find configs/boards -name "kernel-4.4.x*.config" | head -n 1)
+          cp -f "$KERNEL_CFG" configs/boards/K2P/kernel-4.4.x.ram.config
+          printf "BOARD_NAME = K2P\nFLASH_SIZE = 16\n" > configs/boards/K2P/board.mk
+          printf '#define BOARD_PID "K2P"\n#define BOARD_NAME "K2P"\n#define BOARD_DESC "PHICOMM K2P Wireless Router"\n#define BOARD_VENDOR_NAME "PHICOMM"\n#define BOARD_VENDOR_URL "http://phicomm.com"\n#define BOARD_MODEL_URL "http://phicomm.com"\n#define BOARD_BOOT_TIME 30\n#define BOARD_FLASH_TIME 120\n#define BOARD_HAS_5G_11AC 1\n#define BOARD_NUM_ANT_5G_TX 2\n#define BOARD_NUM_ANT_5G_RX 2\n#define BOARD_NUM_ANT_2G_TX 2\n#define BOARD_NUM_ANT_2G_RX 2\n#define BOARD_NUM_ETH_LEDS 0\n#define BOARD_HAS_EPHY_L1000 1\n#define BOARD_HAS_EPHY_W1000 1\n#define BOARD_NUM_UPHY_USB3 0\n#define BOARD_GPIO_BTN_RESET 3\n#define BOARD_GPIO_LED_SW2G 14\n#define BOARD_GPIO_LED_POWER 13\n#define BOARD_GPIO_LED_WAN 15\n' > configs/boards/K2P/board.h
+          BASE_TPL=$(find configs/templates -iname "*k2p*.config" -o -iname "*mt7621*.config" | head -n 1)
+          cp -f "$BASE_TPL" configs/templates/K2P.config
+          sed -i '/CONFIG_TOOLCHAIN_DIR/d;/CONFIG_FIRMWARE_PRODUCT_ID/d' configs/templates/K2P.config
+          cat << EOF >> configs/templates/K2P.config
+          CONFIG_FIRMWARE_PRODUCT_ID="K2P"
+          CONFIG_TOOLCHAIN_DIR=$TC_DIR
+          CONFIG_FIRMWARE_INCLUDE_OPENVPN=y
+          CONFIG_FIRMWARE_INCLUDE_OPENSSL_EXE=y
+          CONFIG_FIRMWARE_INCLUDE_LZO=y
+          CONFIG_FIRMWARE_INCLUDE_LZ4=y
+          CONFIG_FIRMWARE_INCLUDE_IPSET=y
+          CONFIG_FIRMWARE_INCLUDE_IPT_MARK=y
+          CONFIG_FIRMWARE_INCLUDE_LANG_EN=y
+          CONFIG_FIRMWARE_INCLUDE_WIREGUARD=n
+          CONFIG_FIRMWARE_INCLUDE_ADBYBY=n
+          CONFIG_FIRMWARE_INCLUDE_KOOLPROXY=n
+          CONFIG_FIRMWARE_INCLUDE_V2RAY=n
+          CONFIG_FIRMWARE_INCLUDE_TROJAN=n
+          EOF
+          cp -f configs/templates/K2P.config .config
+          ./clear_tree
+          fakeroot ./build_firmware_modify K2P
+          ls -lh images/
+
+      - name: Upload Firmware Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PHICOMM-K2P-Padavan-OpenVPN-2.7
+          path: padavan/trunk/images/*.trx
+          if-no-files-found: error
